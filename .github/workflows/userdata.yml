@@ -114,7 +114,7 @@ jobs:
           rm -f /tmp/ipsw.tar.gz
           # Build and install Apple's reference lzfse tool for udif.py on Linux.
           git clone --depth 1 https://github.com/lzfse/lzfse.git /tmp/lzfse
-          cmake -S /tmp/lzfse -B /tmp/lzfse/build -DCMAKE_BUILD_TYPE=Release
+          cmake -S /tmp/lzfse -B /tmp/lzfse/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build /tmp/lzfse/build -j
           sudo cmake --install /tmp/lzfse/build
           rm -rf /tmp/lzfse
