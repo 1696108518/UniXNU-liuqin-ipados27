@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "GitHub-hosted macOS runner. userdata only needs /usr/bin/aea, hdiutil and the ipsw tool, none of which are arm64e-specific, so it does not need the macos-26 preview pool that macos-build.yml needs for Xcode 26 arm64e XNU."
+        description: "GitHub-hosted macOS runner. userdata needs /usr/bin/aea, hdiutil and the ipsw tool, none of which are arm64e-specific, so it does not need the macos-26 preview pool that macos-build.yml needs for Xcode 26 arm64e XNU."
         required: false
-        default: "macos-15"
+        default: "macos-15-intel"
         type: choice
         options:
-          - macos-15
           - macos-15-intel
+          - macos-15
           - macos-26
 
 permissions:
@@ -34,11 +34,17 @@ defaults:
 
 jobs:
   userdata:
-    # macos-26 is a preview pool: two dispatches of this workflow waited 15 minutes and were
-    # cancelled with "The job was not acquired by Runner of type hosted even after multiple
-    # attempts". The userdata image is assembled with hdiutil and /usr/bin/aea and decrypts AEA
-    # with the ipsw tool; nothing here compiles arm64e, so the GA pool is enough.
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    # Three dispatches were cancelled after 15 minutes with "The job was not acquired by Runner
+    # of type hosted even after multiple attempts": two on macos-26 (the preview pool) and one on
+    # macos-15. Both of those are arm64 pools, and GitHub's notice for this failure names them
+    # ("jobs targeting macOS arm64 runners may experience longer queue times"). macos-15-intel is
+    # a separate pool, and document97/UniXNU-liuqin builds its userdata image there successfully
+    # (run 47310475626, runner "GitHub Actions 1000000555").
+    #
+    # Nothing in this workflow needs arm64: scripts/unixnu/userdata.py attaches each disk image with
+    # hdiutil attach -nomount -readonly and decrypts the AEA members with /usr/bin/aea; no arm64e
+    # code is compiled.
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 360
     env:
       UNIXNU_DEVICE: ${{ github.workspace }}/device
