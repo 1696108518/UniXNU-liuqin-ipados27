@@ -4,7 +4,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
-      xcode: 26.3
+      xcode: 26.6
       vars:
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -20,7 +20,7 @@ workflows:
       - name: Select Xcode & stage workspace
         script: |
           set -euo pipefail
-          XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer 2>/dev/null | sort -V | tail -1 || true)
+          XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer /Applications/Xcode-26*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer 2>/dev/null | sort -V | tail -1 || true)
           if [ -z "$XCODE_DIR" ]; then
             XCODE_DIR=$(xcode-select -p)
           fi
@@ -151,9 +151,16 @@ workflows:
             include/crypto \
             lib
           cd "$WORK_ROOT/UniXNU"
-          LIUQIN_ATH12K_SHARED="$WORK_ROOT/ath12k-shared" \
-          LIUQIN_LINUX_ATH11K="$WORK_ROOT/linux-ath11k" \
-          ./unixnu build kernel -D ../device
+          if ! LIUQIN_ATH12K_SHARED="$WORK_ROOT/ath12k-shared" \
+            LIUQIN_LINUX_ATH11K="$WORK_ROOT/linux-ath11k" \
+            ./unixnu build kernel -D ../device; then
+            BOOTLOG=$(find out/liuqin -name 'kernel-bootstrap.log' | head -1 || true)
+            if [ -n "$BOOTLOG" ]; then
+              echo "=== kernel-bootstrap.log errors ==="
+              grep -niE "error:|fatal error|Error [0-9]|failed|undefined|not found|No such" "$BOOTLOG" | tail -n 80 || true
+            fi
+            exit 1
+          fi
           LOG=$(find out/liuqin -name prelink.log | head -1 || true)
           if [ -n "$LOG" ]; then
             echo "== $LOG"
