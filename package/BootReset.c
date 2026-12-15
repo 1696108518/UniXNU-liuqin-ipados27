@@ -4,10 +4,13 @@
 #include <kern/thread.h>
 #include <machine/machine_routines.h>
 #include <string.h>
+#include <stdbool.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOPlatformExpert.h>
 #include <kern/sched.h>
 #include <pexpert/pexpert.h>
 #include "BootResetCore.h"
+#include "BootPower.h"
 
 // Physical windows from the sheng devicetree (spmi@c400000 reg, reg-names core/chnls/obsrvr/cnfg).
 enum {SpmiCore = 0xc400000, SpmiCoreSize = 0x3000, SpmiObsrvr = 0xc440000, SpmiChnls = 0xc500000, SpmiCnfg = 0xc42d000, SpmiCnfgSize = 0x4000};
@@ -28,6 +31,33 @@ static uint64_t psci(uint64_t fid, uint64_t a1) {
   __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) :: "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
                    "x14", "x15", "x16", "x17");
   return x0;
+}
+
+extern void sheng_display_standby_notify(bool off) __attribute__((weak_import));
+static int platform_off_available, platform_reset_available;
+static int platform_power_invoke(uint32_t fid) {
+  const int64_t status = (int64_t)psci(fid, 0);
+  // A completed PSCI transition never returns to this kernel.
+  IOLog("[power] PSCI %x returned %lld\n", fid, (long long)status);
+  return -1;
+}
+static int platform_halt_restart(unsigned type) {
+  IOLog("[power] platform request %u off=%d reset=%d\n", type,
+        platform_off_available, platform_reset_available);
+  if (type == kPEHaltCPU || type == kPEUPSDelayHaltCPU) {
+    if (&sheng_display_standby_notify) sheng_display_standby_notify(true);
+  }
+  return boot_power_dispatch(type, platform_off_available, platform_reset_available,
+                             platform_power_invoke);
+}
+void boot_reset_install_platform(void) {
+  platform_off_available = (int32_t)psci(PsciFeatures, BootPowerOff) >= 0;
+  platform_reset_available = (int32_t)psci(PsciFeatures, BootPowerReset) >= 0;
+  int (*expected)(unsigned) = NULL;
+  const int installed = __atomic_compare_exchange_n(&PE_halt_restart, &expected,
+      platform_halt_restart, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+  IOLog("[power] platform handler %s off=%d reset=%d\n",
+        installed ? "installed" : "retained", platform_off_available, platform_reset_available);
 }
 
 // ml_io_map hands out permanent mappings (io_submap, KMA_PERMANENT) that ml_io_unmap cannot free: its kmem_free on kernel_map panics with the
