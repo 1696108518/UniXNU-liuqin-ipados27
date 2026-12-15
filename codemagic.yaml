@@ -19,7 +19,7 @@ workflows:
     scripts:
       - name: Select Xcode & stage workspace
         script: |
-          set -euo pipefail
+          set -eo pipefail
           XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer /Applications/Xcode-26*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer 2>/dev/null | sort -V | tail -1 || true)
           if [ -z "$XCODE_DIR" ]; then
             XCODE_DIR=$(xcode-select -p)
@@ -38,7 +38,7 @@ workflows:
 
       - name: Check out UniXNU, uefi-sheng & apply device patches
         script: |
-          set -euo pipefail
+          set -eo pipefail
           cd "$WORK_ROOT"
           rm -rf UniXNU uefi-sheng
           git clone --recursive https://github.com/UniXNU/UniXNU.git UniXNU
@@ -64,7 +64,7 @@ workflows:
 
       - name: Install host tools & Rust (if runtime cache missed)
         script: |
-          set -euo pipefail
+          set -eo pipefail
           brew tap blacktop/tap || true
           brew trust blacktop/tap || true
           brew install python@3.13 llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw ninja
@@ -92,7 +92,7 @@ workflows:
 
       - name: Resolve configuration, prepare Data seed & bind UUID
         script: |
-          set -euo pipefail
+          set -eo pipefail
           export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix bison)/bin:$HOME/.cargo/bin:$PATH"
           cd "$WORK_ROOT/UniXNU"
           ./unixnu defconfig liuqin_ipados27_defconfig -D ../device
@@ -131,7 +131,7 @@ workflows:
 
       - name: Build DTB, fetch Wi-Fi sources & build arm64e kernel/prelink
         script: |
-          set -euo pipefail
+          set -eo pipefail
           export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix bison)/bin:$HOME/.cargo/bin:$PATH"
           cd "$WORK_ROOT/device"
           python3 scripts/build-liuqin-dtb.py
@@ -171,7 +171,7 @@ workflows:
 
       - name: Build EFI package & UEFI firmware
         script: |
-          set -euo pipefail
+          set -eo pipefail
           export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix bison)/bin:$HOME/.cargo/bin:$PATH"
           cd "$WORK_ROOT/UniXNU"
           ./unixnu build package -D ../device
@@ -179,7 +179,7 @@ workflows:
 
       - name: Build runtime, payload.img & boot.img
         script: |
-          set -euo pipefail
+          set -eo pipefail
           export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix bison)/bin:$HOME/.cargo/bin:$PATH"
           cd "$WORK_ROOT/UniXNU"
           CACHE_DIR="$CACHE_ROOT/runtime"
@@ -227,7 +227,7 @@ workflows:
 
       - name: Collect artifacts & clean Apple inputs
         script: |
-          set -euo pipefail
+          set -eo pipefail
           OUT_DIR="$CM_BUILD_DIR/cm-artifacts"
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR/logs"
