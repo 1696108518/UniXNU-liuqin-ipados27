@@ -19,3 +19,5 @@ payload-radix-root-at-startup.patch
 memwired-booter-size-accounting.patch
 platform-error-name-address.patch
 window-outside-memory-adoption.patch
+arm64-memorystatus-idle-warn.patch
+arm64-ui-critical-tg-ageout.patch
