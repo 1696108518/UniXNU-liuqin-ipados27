@@ -65,7 +65,7 @@ workflows:
       - name: Install host tools & Rust (if runtime cache missed)
         script: |
           set -euo pipefail
-          brew install python@3.13 llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw || brew install python@3.13 llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw
+          brew install python@3.13 llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw ninja || brew install python@3.13 llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw ninja
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
           fi
