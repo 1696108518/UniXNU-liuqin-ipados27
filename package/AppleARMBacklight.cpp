@@ -72,6 +72,8 @@ IOInterruptEventSource *volatile gInbox;
 volatile uint64_t gRequest;
 // 1 while the keyboard cover's lid is closed (sheng_backlight_lid): the level written to the panel is none (LidClamshell.h).
 volatile uint32_t gLidClosed;
+// 1 while GopFramebuffer reports the display blanked/powered off (sheng_display_standby_notify).
+volatile uint32_t gDisplayBlanked;
 // The lid timer of the running service, armed by sheng_backlight_lid to apply the lid on the work loop.
 IOTimerEventSource *volatile gLidTimer;
 // 1 from the system's will-sleep notification (macOS platform sleep) until the display shows frames again after the wake
@@ -251,6 +253,11 @@ class ShengBacklight : public IOService {
     static void lidFired(OSObject *owner, IOTimerEventSource *) {
         ShengBacklight *self = static_cast<ShengBacklight *>(owner);   // see impersonate()
         if (!self || !self->published) return;
+        if (!__atomic_load_n(&gDisplayBlanked, __ATOMIC_ACQUIRE) && self->level == 0) {
+            const uint32_t restore = self->lastLitLevel ? self->lastLitLevel : kMaxLevel / 2;
+            self->level = self->to = restore;
+            self->publish(restore);
+        }
         self->setLevel(self->level);
     }
     // After a wake, every 20 ms until the display shows frames again (LidClamshell.h lid_backlight_wake_ready): then the level comes back.
@@ -349,7 +356,8 @@ class ShengBacklight : public IOService {
                 wake->setTimeoutMS(100);
             }
         }
-        target = lid_backlight_level(value, lid_backlight_dark(__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) != 0,
+        const bool blanked = __atomic_load_n(&gDisplayBlanked, __ATOMIC_ACQUIRE) != 0;
+        target = lid_backlight_level(value, lid_backlight_dark(__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) != 0 || blanked,
                                                               __atomic_load_n(&gSystemAsleep, __ATOMIC_ACQUIRE) != 0));
         kick(0); kick(1);
         armTick();
@@ -489,7 +497,7 @@ class ShengBacklight : public IOService {
               native_backlight_stats[0], level, native_backlight_stats[3],
               (unsigned)native_backlight_stats[7], native_backlight_stats[9]);
         // A lid closed before the service was up: the panel goes dark now, with the level read kept as the one shown.
-        if (__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE)) setLevel(level);
+        if (__atomic_load_n(&gLidClosed, __ATOMIC_ACQUIRE) || __atomic_load_n(&gDisplayBlanked, __ATOMIC_ACQUIRE)) setLevel(level);
     }
 public:
     bool startBacklight(const bool usable[2]) {
@@ -587,6 +595,16 @@ OSDefineMetaClassAndStructors(ShengBacklight, IOService)
 extern "C" void sheng_backlight_lid(bool closed) {
     __atomic_store_n(&gLidClosed, closed ? 1u : 0u, __ATOMIC_RELEASE);
     IOLog("sheng backlight: lid %s, panel %s\n", closed ? "closed" : "open", closed ? "dark" : "back to its level");
+    if (IOTimerEventSource *timer = gLidTimer) timer->setTimeoutUS(1);
+}
+
+// Called by GopFramebuffer (NativeLegacyDisplay.cpp) on every display power-off/blank and wake/unblank.
+// Drives KTZ8866 off on every screen lock (including 2nd+ locks when CoreBrightness does not resend brightness-nits=0)
+// and restores lastLitLevel on every wake.
+extern "C" void sheng_display_standby_notify(bool off) {
+    const uint32_t next = off ? 1u : 0u;
+    if (__atomic_exchange_n(&gDisplayBlanked, next, __ATOMIC_ACQ_REL) == next) return;
+    IOLog("liuqin backlight: display %s, panel %s\n", off ? "blanked" : "active", off ? "dark" : "restored");
     if (IOTimerEventSource *timer = gLidTimer) timer->setTimeoutUS(1);
 }
 
