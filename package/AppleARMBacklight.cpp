@@ -58,7 +58,7 @@ constexpr uint32_t kVoteBits = (1u << 9) | (1u << 8) | (1u << 6) | (1u << 7) | (
 constexpr uint32_t kHalt[] = {0x3300c, 0x33000, 0x27004, 0x27008, 0x27140};
 // GENI_CLK_SEL (0x7c) = 0 (DFS level 0 = 19.2 MHz TCXO); i2c-qcom-geni.c 100 kHz table for 19.2 MHz: div=7, high=10, low=12, cycle=26.
 constexpr uint32_t kGeniClkSel = 0x7cu, kI2c100kClkCfg = (7u << 4) | 1u, kI2c100kScl = (10u << 20) | (12u << 10) | 26u;
-constexpr uint8_t kAddress = 0x11, kBrtLsb = 0x04, kBrtMsb = 0x05;
+constexpr uint8_t kAddress = 0x11, kBrtLsb = 0x04, kBrtMsb = 0x05, kBlEn = 0x08, kBlEnBit = 0x40;
 // The range CoreBrightness works in. The top level stands for kMaxNits: the panel's luminance has not been measured, so these set the slider's
 // scale, not an absolute brightness. kMidNits is CoreBrightness's own default.
 constexpr uint32_t kMinNits = 2, kMidNits = 140, kMaxNits = 500;
@@ -134,8 +134,8 @@ void seIrq(void *context) {
 class ShengBacklight : public IOService {
     OSDeclareDefaultStructors(ShengBacklight)
     // What one engine is doing: reading the level at start, then writing LSB and MSB of the newest level asked for.
-    enum Step : uint8_t {StepNone, StepReadLsb, StepReadMsb, StepWriteLsb, StepWriteMsb};
-    struct Engine {GeniI2c bus; Step step; bool started, usable; uint8_t lsb; int32_t written; uint32_t sending; uint64_t deadline;};
+    enum Step : uint8_t {StepNone, StepReadLsb, StepReadMsb, StepReadBlEn, StepWriteLsb, StepWriteMsb, StepWriteBlEn};
+    struct Engine {GeniI2c bus; Step step; bool started, usable; bool blEnKnown; uint8_t lsb, blEnInit; int8_t blEnWritten, sendingBlEn; int32_t written; uint32_t sending; uint64_t deadline;};
     Engine engine[2] = {};
     IOWorkLoop *loop = nullptr;
     IOTimerEventSource *fade = nullptr, *tick = nullptr, *attachTimer = nullptr, *request = nullptr, *lid = nullptr, *wake = nullptr;
@@ -155,6 +155,13 @@ class ShengBacklight : public IOService {
         int rc = 0;
         if (!e.started) {e.step = StepReadLsb; rc = geni_i2c_start_read(&e.bus, kBrtLsb);}
         else if (e.written != (int32_t)target) {e.sending = target; e.step = StepWriteLsb; rc = geni_i2c_start_write(&e.bus, kBrtLsb, (uint8_t)(target & 7));}
+        else if (e.blEnKnown && (int)e.blEnWritten != (target > 0 ? 1 : 0)) {
+            const int8_t wantEn = target > 0 ? 1 : 0;
+            const uint8_t val = wantEn ? (uint8_t)(e.blEnInit | kBlEnBit) : (uint8_t)(e.blEnInit & (uint8_t)(~kBlEnBit));
+            e.sendingBlEn = wantEn;
+            e.step = StepWriteBlEn;
+            rc = geni_i2c_start_write(&e.bus, kBlEn, val);
+        }
         else {e.step = StepNone; return;}
         if (rc) {e.step = StepNone; return;}
         e.deadline = after(kStepDeadlineMs);
@@ -182,6 +189,16 @@ class ShengBacklight : public IOService {
             e.started = true;
             e.written = ok ? (int32_t)(((uint32_t)e.bus.data << 3) | (e.lsb & 7)) : -1;
             native_backlight_stats[3 + i] = e.written;
+            rc = geni_i2c_start_read(&e.bus, kBlEn);
+            if (!rc) {e.step = StepReadBlEn; break;}
+            break;
+        case StepReadBlEn:
+            e.started = true;
+            if (ok) {
+                e.blEnInit = (uint8_t)e.bus.data;
+                e.blEnKnown = true;
+                e.blEnWritten = (e.blEnInit & kBlEnBit) ? 1 : 0;
+            }
             break;
         case StepWriteLsb:
             if (ok) {rc = geni_i2c_start_write(&e.bus, kBrtMsb, (uint8_t)((e.sending >> 3) & 0xff)); e.step = StepWriteMsb; break;}
@@ -190,6 +207,9 @@ class ShengBacklight : public IOService {
         case StepWriteMsb:
             e.written = (int32_t)e.sending;
             if (ok) native_backlight_stats[2] = (int32_t)e.sending;
+            break;
+        case StepWriteBlEn:
+            e.blEnWritten = e.sendingBlEn;
             break;
         default:
             break;
@@ -528,6 +548,7 @@ public:
             native_backlight_stats[7 + i] = (int32_t)config;
             engine[i].started = !engine[i].usable;
             engine[i].written = -1;
+            engine[i].blEnInit = 0; engine[i].blEnKnown = false; engine[i].blEnWritten = -1; engine[i].sendingBlEn = 0;
             if (!engine[i].usable) native_backlight_stats[3 + i] = -1;
         }
         if (!engine[0].usable && !engine[1].usable) return false;
