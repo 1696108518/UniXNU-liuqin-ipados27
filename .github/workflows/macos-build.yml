@@ -84,6 +84,10 @@ jobs:
             echo "Applying $(basename "$patch")"
             git apply "$patch"
           done
+          for patch in "${{ github.workspace }}/device/patches/adrenometal/"*.patch; do
+            echo "Applying AdrenoMetal $(basename "$patch")"
+            git -C drivers/AdrenoMetal apply "$patch"
+          done
 
       - name: Check out UniXNU/uefi-sheng
         if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
