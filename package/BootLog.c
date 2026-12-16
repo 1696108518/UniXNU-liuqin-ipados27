@@ -700,6 +700,25 @@ void boot_log_panic_flush(void)
     native_ufs_log_sync();
 }
 
+/* v7 test framework: the halt path calls this after its [power] lines are in msgbuf. It writes msgbuf and the
+ * header (state 6) through the same polled path the panic flush uses, so the last step survives without the writer. */
+void boot_log_halt_flush(void)
+{
+    if (__atomic_exchange_n(&boot_log_panicked, 1, __ATOMIC_ACQ_REL)) return;
+    const struct boot_log_header *live = boot_log_live;
+    if (!live || !boot_log_panic_buffer || !native_ufs_log_panic()) return;
+    struct boot_log_header h = *live;
+    h.msg_bytes = copy_msgbuf(boot_log_panic_buffer);
+    h.msg_mode = 0;
+    h.rounds++;
+    h.state = 6;
+    native_ufs_log_write(LogMsgFirst, LogMsgBlocks, boot_log_panic_buffer);
+    memset(boot_log_panic_buffer, 0, LogBlock);
+    memcpy(boot_log_panic_buffer, &h, sizeof h);
+    native_ufs_log_write(0, 1, boot_log_panic_buffer);
+    native_ufs_log_sync();
+}
+
 void boot_log_tick(unsigned now)
 {
     (void)now;
