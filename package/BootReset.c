@@ -79,6 +79,10 @@ static struct reset_maps halt_maps;
 static int halt_maps_rc = -1, halt_maps_ready;
 extern void sheng_display_standby_notify(bool off) __attribute__((weak_import));
 extern void boot_log_halt_flush(void) __attribute__((weak_import));
+extern void boot_log_panic_flush(void) __attribute__((weak_import));
+// v8: set once XNU announces kPEPagingOff (sent by sysPowerDownHandler before any unmount). A panic after this point is a
+// shutdown that crashed; it powers off instead of restarting, and the panic flush saves msgbuf (state 5) first.
+static volatile int shutdown_seen;
 // v7 switches (boot args): halt-hold=1 stops before SYSTEM_OFF; halt-hold=2 stops after a refused SYSTEM_OFF (default);
 // halt-hold=0 never holds. autohalt=<s> requests kPEHaltCPU that many seconds after boot.
 static uint32_t halt_hold = 2, autohalt_s;
@@ -99,6 +103,17 @@ static int platform_power_invoke(uint32_t fid) {
   return -1;
 }
 static int platform_halt_restart(unsigned type) {
+  if (type == kPEPagingOff) shutdown_seen = 1;
+  if (type == kPEPanicBegin || type == kPEPanicSync) {
+    if (&boot_log_panic_flush) boot_log_panic_flush();
+    return 0;
+  }
+  if ((type == kPEPanicRestartCPU || type == kPEPanicRestartCPUNoCallouts) && shutdown_seen) {
+    if (&boot_log_panic_flush) boot_log_panic_flush();
+    if (&sheng_display_standby_notify) sheng_display_standby_notify(true);
+    if (platform_off_available) return platform_power_invoke(BootPowerOff);
+    for (;;) __asm__ volatile("wfe");
+  }
   IOLog("[power] platform request %u off=%d reset=%d\n", type,
         platform_off_available, platform_reset_available);
   if (type == kPEHaltCPU || type == kPEUPSDelayHaltCPU) {
