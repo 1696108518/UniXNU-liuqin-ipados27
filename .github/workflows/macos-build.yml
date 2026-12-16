@@ -16,13 +16,13 @@ on:
           - full
           - kernel
       runner:
-        description: "GitHub-hosted macOS arm64 runner (both macos-15 and macos-26 ship Xcode_26.3.app)"
+        description: "GitHub-hosted macOS arm64 runner (macos-26 ships Xcode_26.6 with arm64e __ARM_ARCH_8_2__; macos-15's Xcode_26.3 lacks it and fails sched_clutch.c)"
         required: false
-        default: "macos-15"
+        default: "macos-26"
         type: choice
         options:
-          - macos-15
           - macos-26
+          - macos-15
 
 permissions:
   contents: read
@@ -42,7 +42,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 360
     env:
       UNIXNU_DEVICE: ${{ github.workspace }}/device
@@ -54,6 +54,9 @@ jobs:
           XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer 2>/dev/null | sort -V | tail -1)
           echo "DEVELOPER_DIR=$XCODE_DIR" >> "$GITHUB_ENV"
           echo "Using DEVELOPER_DIR=$XCODE_DIR"
+          DEVELOPER_DIR="$XCODE_DIR" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DIR" xcrun --sdk iphoneos --show-sdk-version
+          DEVELOPER_DIR="$XCODE_DIR" xcrun clang --version
 
       - name: Check out UniXNU-liuqin (device repo)
         uses: actions/checkout@v4
