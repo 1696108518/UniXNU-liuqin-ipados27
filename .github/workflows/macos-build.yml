@@ -16,13 +16,13 @@ on:
           - full
           - kernel
       runner:
-        description: "GitHub-hosted macOS arm64 runner (macos-26 ships Xcode_26.6 with arm64e __ARM_ARCH_8_2__; macos-15's Xcode_26.3 lacks it and fails sched_clutch.c)"
+        description: "GitHub-hosted macOS arm64 runner (macos-15 has capacity; macos-26 has Xcode 26.6 but was capacity-constrained)"
         required: false
-        default: "macos-26"
+        default: "macos-15"
         type: choice
         options:
-          - macos-26
           - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -42,7 +42,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 360
     env:
       UNIXNU_DEVICE: ${{ github.workspace }}/device
@@ -264,7 +264,14 @@ jobs:
         env:
           LIUQIN_ATH12K_SHARED: ${{ github.workspace }}/ath12k-shared
           LIUQIN_LINUX_ATH11K: ${{ github.workspace }}/linux-ath11k
-        run: ./unixnu build kernel -D ../device
+        run: |
+          CNT=$(echo | xcrun --sdk iphoneos clang -arch arm64e -dM -E -x c /dev/null | grep -c '__ARM_ARCH_8_2__' || true)
+          echo "clang arm64e __ARM_ARCH_8_2__ count: $CNT"
+          if [ "$CNT" = "0" ]; then
+            export XNU_EXTRA_CFLAGS="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1 -D__ARM_ARCH_8_4__=1 -D__ARM_ARCH_8_5__=1"
+            echo "XNU_EXTRA_CFLAGS=$XNU_EXTRA_CFLAGS"
+          fi
+          ./unixnu build kernel -D ../device
 
       - name: Prelink mapping summary
         if: always() && steps.kernel.outcome != 'skipped'
