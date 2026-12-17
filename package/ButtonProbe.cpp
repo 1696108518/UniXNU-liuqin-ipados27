@@ -31,6 +31,8 @@ extern "C" volatile int32_t native_backlight_stats[8] __attribute__((weak_import
 extern "C" {volatile int32_t native_buttons_stats[10];}
 // 1 while the magnetic folio cover is closed over the screen (TLMM GPIO 10 active-low on liuqin).
 extern "C" {volatile uint32_t native_keyboard_lid_closed;}
+// Stage 4 Deep Sleep M1 read-only TLMM/Hall observer rows (boot-arg sleep-obs=1, zero hardware writes).
+extern "C" {char native_sleep_obs_row[256]; char native_sleep_obs_pins[256];}
 
 namespace {
 constexpr uint64_t kCore = 0xc400000, kObsrvr = 0xc440000, kChnls = 0xc500000, kIntr = 0xc4c0000, kCnfg = 0xc42d000, kPdc = 0xb220000;
@@ -326,7 +328,79 @@ extern "C" bool sheng_buttons_press(uint32_t mask, uint32_t ms) {
     return true;
 }
 
+struct SleepObsMmio {
+    volatile uint32_t *va;
+    uint32_t actual_writes;
+};
+
+uint32_t sleepObsRd(void *ctx, uint32_t off) {
+    SleepObsMmio *m = reinterpret_cast<SleepObsMmio *>(ctx);
+    return m->va[off / 4u];
+}
+
+void sleepObsWr(void *ctx, uint32_t, uint32_t) {
+    // M1 hard safety guarantee: even if SS_F_OBSERVE were ever cleared, this callback never writes hardware.
+    SleepObsMmio *m = reinterpret_cast<SleepObsMmio *>(ctx);
+    m->actual_writes++;
+}
+
+void sleepObsThread(void *, wait_result_t) {
+    thread_set_thread_name(current_thread(), "sleep-obs");
+    IOSleep(15000);  // wait for touch/bt/wifi/audio to finish arming TLMM IRQs
+    const ss_platform_t *plat = ss_platform_liuqin();
+    Window tlmm = {};
+    if (!mapWindow(tlmm, plat->tlmm_base, plat->tlmm_size)) {
+        snprintf(native_sleep_obs_row, sizeof native_sleep_obs_row, "obs=mapfail base=0x%llx", (unsigned long long)plat->tlmm_base);
+        return;
+    }
+    SleepObsMmio mm = { tlmm.va, 0 };
+    ss_mmio_t io = { &mm, sleepObsRd, sleepObsWr };
+    ss_ctx_t ctx;
+    ss_init(&ctx, plat, io, SS_F_OBSERVE);
+    const unsigned masked = ss_sleep_mask(&ctx);
+    const unsigned blockedAfterMask = ctx.writes_blocked;
+    // Consistency check: second read of every usable pin must match first pass (read-only side-effect check).
+    unsigned diff = 0;
+    for (unsigned pin = 0; pin < plat->ngpio && pin < SS_MAX_GPIO; ++pin) {
+        if (!ss_pin_usable(plat, pin)) continue;
+        uint32_t v2 = 0;
+        if (ss_rd(&ctx, pin, SS_REG_INTR_CFG, &v2) && ss_is_masked(&ctx, pin) && v2 != ctx.saved[pin]) diff++;
+    }
+    uint32_t h10_cfg = 0, h10_io = 0, h23_cfg = 0, h23_io = 0;
+    ss_rd(&ctx, 10u, SS_REG_INTR_CFG, &h10_cfg);
+    ss_rd(&ctx, 10u, SS_REG_IO, &h10_io);
+    ss_rd(&ctx, 23u, SS_REG_INTR_CFG, &h23_cfg);
+    ss_rd(&ctx, 23u, SS_REG_IO, &h23_io);
+    (void)ss_wake_restore(&ctx);
+    // Format list of AP-targeted enabled pins discovered during mask pass.
+    size_t pos = 0;
+    native_sleep_obs_pins[0] = '\0';
+    for (unsigned pin = 0; pin < plat->ngpio && pin < SS_MAX_GPIO; ++pin) {
+        if (!ss_pin_usable(plat, pin)) continue;
+        uint32_t v = 0;
+        if (!ss_rd(&ctx, pin, SS_REG_INTR_CFG, &v)) continue;
+        const uint32_t tgt = (v & SS_INTR_TARGET_MASK) >> SS_INTR_TARGET_SHIFT;
+        if (tgt == SS_INTR_TARGET_KPSS && (v & SS_INTR_ENABLE)) {
+            int n = snprintf(native_sleep_obs_pins + pos, sizeof native_sleep_obs_pins - pos,
+                             "%sp%u=0x%x", pos ? " " : "", pin, v);
+            if (n > 0 && pos + (size_t)n < sizeof native_sleep_obs_pins) pos += (size_t)n;
+        }
+    }
+    snprintf(native_sleep_obs_row, sizeof native_sleep_obs_row,
+             "obs=ok base=0x%llx ngpio=%u mask=%u blk=%u/%u wr=%u diff=%u h10=0x%x/%u h23=0x%x/%u",
+             (unsigned long long)plat->tlmm_base, (unsigned)plat->ngpio,
+             masked, blockedAfterMask, ctx.writes_blocked, mm.actual_writes, diff,
+             h10_cfg, h10_io & 1u, h23_cfg, h23_io & 1u);
+    IOLog("liuqin sleep-obs: %s | pins: %s\n", native_sleep_obs_row, native_sleep_obs_pins);
+    if (tlmm.map) tlmm.map->release();
+}
+
 extern "C" void sheng_buttons_probe(void) {
+    unsigned obs = 0;
+    if (PE_parse_boot_argn("sleep-obs", &obs, sizeof obs) && obs == 1 && !native_sleep_obs_row[0]) {
+        thread_t obsThread = nullptr;
+        if (kernel_thread_start(sleepObsThread, nullptr, &obsThread) == KERN_SUCCESS) thread_deallocate(obsThread);
+    }
     unsigned enabled = 0;
     if (!PE_parse_boot_argn("buttons", &enabled, sizeof enabled) || enabled != 1 || native_buttons_stats[0]) return;
     native_buttons_stats[0] = 1;

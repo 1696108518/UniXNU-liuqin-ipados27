@@ -76,6 +76,8 @@ extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
 extern volatile uint32_t native_touch_frames __attribute__((weak_import));
 extern volatile uint32_t native_touch_diag[8] __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
+extern char native_sleep_obs_row[256] __attribute__((weak_import));
+extern char native_sleep_obs_pins[256] __attribute__((weak_import));
 extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_usb_stats[54] __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
@@ -339,6 +341,15 @@ static size_t compose_slot(char *out, size_t cap, uint32_t slot, unsigned now, c
              &native_backlight_stats ? native_backlight_stats[9] : 0,
              &native_cpufreq_row ? native_cpufreq_row : "");
     at = put_line(out, at, cap, row);
+
+    if (&native_sleep_obs_row && native_sleep_obs_row[0]) {
+        snprintf(row, sizeof row, "[sleep-obs] %.220s", native_sleep_obs_row);
+        at = put_line(out, at, cap, row);
+        if (&native_sleep_obs_pins && native_sleep_obs_pins[0]) {
+            snprintf(row, sizeof row, "[sleep-obs pins] %.220s", native_sleep_obs_pins);
+            at = put_line(out, at, cap, row);
+        }
+    }
 
     snprintf(row, sizeof row,
              "[io] usb=%d/id=0x%x/smmu=0x%x/rep=0x%x/pwr=%u adsp=%d/err=%d/fw=%d/ch=0x%x bat=%d/%d%%/mv=%d/ma=%d rtc=0x%x/%u",
