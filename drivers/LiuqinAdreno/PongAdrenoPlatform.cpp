@@ -27,6 +27,8 @@ volatile uint32_t native_liuqin_gpu_stats[8];
 char native_liuqin_gpu_phase[64];
 char native_liuqin_gpu_log[2048];
 extern volatile uint32_t native_gpu_dcvs[15];
+// v8 thermal cap level from package/ThermalProbe.cpp ([1] GPU, 0..20); absent or 0 = no cap.
+extern volatile uint8_t native_thermal_cap[2] __attribute__((weak_import));
 extern volatile uint32_t native_hid_input_events[8] __attribute__((weak_import));
 extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
 }
@@ -750,6 +752,11 @@ static void gpu_dcvs_loop(void *, wait_result_t)
             if (want < floor) want = floor;
         }
 
+        if (&native_thermal_cap != nullptr && native_thermal_cap[1]) {
+            const unsigned cap = native_thermal_cap[1] > 20u ? 20u : native_thermal_cap[1];
+            const unsigned top = PongAdrenoPowerLevelCount - (cap * (PongAdrenoPowerLevelCount - 1u) + 10u) / 20u;
+            if (want > top) want = top;
+        }
         if (want != cur) {
             const unsigned bus = PongAdrenoPowerLevels[PongAdrenoPowerLevelCount - want].bus;
             if (PongAdrenoGmuVotePerfLevel(&gmu, want, bus) == PongGpuSuccess) {

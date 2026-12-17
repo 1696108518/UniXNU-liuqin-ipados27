@@ -220,6 +220,7 @@ kernel_args = [
   "gpu-dcvs-boost-ms=1200",
   "thermal=1",
   "thermal-level=1",
+  "thermal-cap=0",
   "fb-gpu=1",
   "fb-bgra=1",
   "no-lc=1",
