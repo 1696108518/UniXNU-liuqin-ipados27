@@ -683,13 +683,36 @@ static void writer(void *arg, wait_result_t wait_result)
     }
 }
 
+extern char *debug_buf_base __attribute__((weak_import));
+extern char *debug_buf_ptr __attribute__((weak_import));
+
 void boot_log_panic_flush(void)
 {
     if (__atomic_exchange_n(&boot_log_panicked, 1, __ATOMIC_ACQ_REL)) return;
     const struct boot_log_header *live = boot_log_live;
     if (!live || !boot_log_panic_buffer || !native_ufs_log_panic()) return;
     struct boot_log_header h = *live;
-    h.msg_bytes = copy_msgbuf(boot_log_panic_buffer);
+    const uint32_t cap = LogMsgBlocks * LogBlock;
+    uint32_t n = copy_msgbuf(boot_log_panic_buffer);
+    if (&debug_buf_base && &debug_buf_ptr && debug_buf_base && debug_buf_ptr > debug_buf_base) {
+        uintptr_t diff = (uintptr_t)(debug_buf_ptr - debug_buf_base);
+        if (diff > 16384u) diff = 16384u;
+        const char hdr[] = "\n=== PANIC DEBUG_BUF ===\n";
+        const uint32_t hdr_len = (uint32_t)(sizeof(hdr) - 1);
+        const uint32_t add = hdr_len + (uint32_t)diff;
+        if (add < cap) {
+            if (n + add > cap) {
+                const uint32_t keep = cap - add;
+                memmove(boot_log_panic_buffer, boot_log_panic_buffer + (n - keep), keep);
+                n = keep;
+            }
+            memcpy(boot_log_panic_buffer + n, hdr, hdr_len);
+            n += hdr_len;
+            memcpy(boot_log_panic_buffer + n, debug_buf_base, (size_t)diff);
+            n += (uint32_t)diff;
+        }
+    }
+    h.msg_bytes = n;
     h.msg_mode = 0;
     h.rounds++;
     h.state = 5;

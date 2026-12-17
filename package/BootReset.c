@@ -80,8 +80,9 @@ static int halt_maps_rc = -1, halt_maps_ready;
 extern void sheng_display_standby_notify(bool off) __attribute__((weak_import));
 extern void boot_log_halt_flush(void) __attribute__((weak_import));
 extern void boot_log_panic_flush(void) __attribute__((weak_import));
-// v8: set once XNU announces kPEPagingOff (sent by sysPowerDownHandler before any unmount). A panic after this point is a
-// shutdown that crashed; it powers off instead of restarting, and the panic flush saves msgbuf (state 5) first.
+extern uint32_t system_inshutdown __attribute__((weak_import));
+// v8/v9: XNU sets system_inshutdown=1 at reboot_kernel() entry (kPEPagingOff is routed to IOPMrootDomain, not PE_halt_restart).
+// A panic while system_inshutdown != 0 is a shutdown that crashed; flush panic log (state 5) and power off instead of restarting.
 static volatile int shutdown_seen;
 // v7 switches (boot args): halt-hold=1 stops before SYSTEM_OFF; halt-hold=2 stops after a refused SYSTEM_OFF (default);
 // halt-hold=0 never holds. autohalt=<s> requests kPEHaltCPU that many seconds after boot.
@@ -104,11 +105,16 @@ static int platform_power_invoke(uint32_t fid) {
 }
 static int platform_halt_restart(unsigned type) {
   if (type == kPEPagingOff) shutdown_seen = 1;
-  if (type == kPEPanicBegin || type == kPEPanicSync) {
+  if (type == kPEPanicBegin) {
+    // Wait for kPEPanicSync / kPEPanicRestartCPU so XNU has written the panic text into debug_buf before we flush.
+    return 0;
+  }
+  if (type == kPEPanicSync) {
     if (&boot_log_panic_flush) boot_log_panic_flush();
     return 0;
   }
-  if ((type == kPEPanicRestartCPU || type == kPEPanicRestartCPUNoCallouts) && shutdown_seen) {
+  const int in_shutdown = shutdown_seen || (&system_inshutdown && system_inshutdown != 0);
+  if ((type == kPEPanicRestartCPU || type == kPEPanicRestartCPUNoCallouts) && in_shutdown) {
     if (&boot_log_panic_flush) boot_log_panic_flush();
     if (&sheng_display_standby_notify) sheng_display_standby_notify(true);
     if (platform_off_available) return platform_power_invoke(BootPowerOff);
