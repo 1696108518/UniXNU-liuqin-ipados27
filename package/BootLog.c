@@ -78,6 +78,14 @@ extern volatile uint32_t native_touch_diag[8] __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern char native_sleep_obs_row[256] __attribute__((weak_import));
 extern char native_sleep_obs_pins[256] __attribute__((weak_import));
+extern volatile uint32_t native_sleep_board_stats[10] __attribute__((weak_import));
+struct boot_armcpu_sleep_stats {
+    uint32_t phase, entries, spurious, last_intid, last_reason, cpu_off_failures;
+    uint64_t asleep_ticks;
+    uint32_t masked, ticks, unarmed;
+};
+extern volatile struct boot_armcpu_sleep_stats armcpu_sleep_stats __attribute__((weak_import));
+extern volatile int32_t armcpu_sleep_last_cpu_off_rc __attribute__((weak_import));
 extern volatile int32_t native_backlight_stats[16] __attribute__((weak_import));
 extern volatile uint32_t native_usb_stats[54] __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
@@ -349,6 +357,26 @@ static size_t compose_slot(char *out, size_t cap, uint32_t slot, unsigned now, c
             snprintf(row, sizeof row, "[sleep-obs pins] %.220s", native_sleep_obs_pins);
             at = put_line(out, at, cap, row);
         }
+    }
+    if ((&native_sleep_board_stats && native_sleep_board_stats[0]) ||
+        (&armcpu_sleep_stats && (armcpu_sleep_stats.phase || armcpu_sleep_stats.entries))) {
+        const uint64_t ms = (&armcpu_sleep_stats && freq) ? (armcpu_sleep_stats.asleep_ticks * 1000ULL / freq) : 0ULL;
+        snprintf(row, sizeof row,
+                 "[sleep] reg=0x%x ph=%u ent=%u rsn=%u intid=%u off_fail=%u off_rc=%d ms=%llu prep=%u/%u pwr=%u rej=%u/%u",
+                 &native_sleep_board_stats ? native_sleep_board_stats[0] : 0u,
+                 &armcpu_sleep_stats ? armcpu_sleep_stats.phase : 0u,
+                 &armcpu_sleep_stats ? armcpu_sleep_stats.entries : 0u,
+                 &armcpu_sleep_stats ? armcpu_sleep_stats.last_reason : 0u,
+                 &armcpu_sleep_stats ? armcpu_sleep_stats.last_intid : 0u,
+                 &armcpu_sleep_stats ? armcpu_sleep_stats.cpu_off_failures : 0u,
+                 &armcpu_sleep_last_cpu_off_rc ? armcpu_sleep_last_cpu_off_rc : 0,
+                 (unsigned long long)ms,
+                 &native_sleep_board_stats ? native_sleep_board_stats[1] : 0u,
+                 &native_sleep_board_stats ? native_sleep_board_stats[2] : 0u,
+                 &native_sleep_board_stats ? native_sleep_board_stats[3] : 0u,
+                 &native_sleep_board_stats ? native_sleep_board_stats[4] : 0u,
+                 &native_sleep_board_stats ? native_sleep_board_stats[5] : 0u);
+        at = put_line(out, at, cap, row);
     }
 
     snprintf(row, sizeof row,

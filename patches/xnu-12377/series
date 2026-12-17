@@ -21,3 +21,4 @@ platform-error-name-address.patch
 window-outside-memory-adoption.patch
 arm64-memorystatus-idle-warn.patch
 arm64-ui-critical-tg-ageout.patch
+liuqin-platform-sleep-hook.patch

@@ -22,7 +22,22 @@
 extern "C" {
 #include "BootResetCore.h"
 #include "ShengSleep.h"
+#include "LiuqinSleepCore.h"
 }
+
+struct armcpu_sleep_board {
+    void (*prepare)(void);
+    int (*should_wake)(uint32_t intid);
+    void (*restore)(void);
+    const uint32_t *wake_spis;
+    uint32_t wake_spi_count;
+    void (*tick)(void);
+    uint32_t tick_s;
+};
+static_assert(sizeof(armcpu_sleep_board) == 56u, "armcpu_sleep_board ABI mismatch");
+
+extern "C" int armcpu_sleep_register(const struct armcpu_sleep_board *board) __attribute__((weak_import));
+extern "C" int sheng_buttons_sleep_check(void);
 
 extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
 extern "C" volatile int32_t native_backlight_stats[8] __attribute__((weak_import));
@@ -33,6 +48,10 @@ extern "C" {volatile int32_t native_buttons_stats[10];}
 extern "C" {volatile uint32_t native_keyboard_lid_closed;}
 // Stage 4 Deep Sleep M1 read-only TLMM/Hall observer rows (boot-arg sleep-obs=1, zero hardware writes).
 extern "C" {char native_sleep_obs_row[256]; char native_sleep_obs_pins[256];}
+// Stage 4 Deep Sleep M2/M3 board registration & callback counters:
+// [0] registered (1=ok, negative=rc), [1] prepares, [2] restores, [3] wake_power,
+// [4] rej_other, [5] rej_spmi, [6] last_intid, [7] armed, [8] nested, [9] stray
+extern "C" {volatile uint32_t native_sleep_board_stats[10];}
 
 namespace {
 constexpr uint64_t kCore = 0xc400000, kObsrvr = 0xc440000, kChnls = 0xc500000, kIntr = 0xc4c0000, kCnfg = 0xc42d000, kPdc = 0xb220000;
@@ -231,6 +250,49 @@ void buttonsThread(void *, wait_result_t) {
     uint64_t pollTicks = 0;
     nanoseconds_to_absolutetime(50000000ull, &pollTicks);   // 50 ms hybrid poll fallback (instant wake on IRQ)
     uint32_t seen = gEvents, last = 0;
+    // Stage 4 Deep Sleep M2/M3: register platform-sleep board callbacks once PON/SPMI is ready.
+    unsigned psleep = 0;
+    if (PE_parse_boot_argn("platform-sleep", &psleep, sizeof psleep) && psleep == 1) {
+        static ls_state_t gSleepState;
+        static const uint32_t kWakeSpis[1] = { 513u };  // SPMI arbiter (PMIC PON power key) only in M2/M3
+        auto nullRd = [](void *, uint32_t) -> uint32_t { return 0u; };
+        auto nullWr = [](void *, uint32_t, uint32_t) -> void {};
+        ss_mmio_t io = { nullptr, nullRd, nullWr };
+        // M2/M3 keeps SS_F_OBSERVE: GIC already masks TLMM INTID 240, so zero TLMM writes are needed.
+        ls_init(&gSleepState, io, SS_F_OBSERVE, sheng_buttons_sleep_check);
+        static const struct armcpu_sleep_board kBoard = {
+            []() {
+                ls_prepare(&gSleepState);
+                native_sleep_board_stats[1] = gSleepState.prepares;
+                native_sleep_board_stats[7] = gSleepState.armed;
+                native_sleep_board_stats[8] = gSleepState.nested_prepare;
+                __asm__ volatile("dsb sy" ::: "memory");
+            },
+            [](uint32_t intid) -> int {
+                int w = ls_should_wake(&gSleepState, intid);
+                native_sleep_board_stats[3] = gSleepState.wake_power;
+                native_sleep_board_stats[4] = gSleepState.reject_other_intid;
+                native_sleep_board_stats[5] = gSleepState.reject_spmi_not_power;
+                native_sleep_board_stats[6] = gSleepState.last_intid;
+                return w;
+            },
+            []() {
+                ls_restore(&gSleepState);
+                native_sleep_board_stats[2] = gSleepState.restores;
+                native_sleep_board_stats[7] = gSleepState.armed;
+                native_sleep_board_stats[9] = gSleepState.stray_restore;
+                __asm__ volatile("dsb sy" ::: "memory");
+            },
+            kWakeSpis, 1u, nullptr, 0u
+        };
+        if (&armcpu_sleep_register) {
+            int rc = armcpu_sleep_register(&kBoard);
+            native_sleep_board_stats[0] = (rc == 0) ? 1u : (uint32_t)(0x80000000u | (uint32_t)rc);
+            IOLog("liuqin-sleep: register wake_spis={513} obs=1 rc=%d\n", rc);
+        } else {
+            native_sleep_board_stats[0] = 0x800000ffu;
+        }
+    }
     for (;;) {
         uint32_t mask = pressed();
         if (hallOk) {
