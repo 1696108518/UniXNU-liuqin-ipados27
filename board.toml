@@ -250,6 +250,8 @@ kernel_args = [
   "data-persist=2",
   "disable-watchdogd=1",
   "lite=1",
+  "platform-sleep=1",
+  "ir3-debug=noaliastex",
 ]
 
 [payload.runtime]
