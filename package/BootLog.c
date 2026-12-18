@@ -496,6 +496,26 @@ static size_t compose_slot(char *out, size_t cap, uint32_t slot, unsigned now, c
                      d->writes, d->frames_total, d->gaps, d->gap_frames,
                      d->host_clock, d->host_clock_result);
             at = put_line(out, at, cap, row);
+            snprintf(row, sizeof row,
+                     "[audio-hal-io] iof=%u ahead=%d..%d skew=%d..%d ov=%u in_miss=%u unk=%u",
+                     d->io_frames, d->ahead_min, d->ahead_max, d->skew_min, d->skew_max,
+                     d->overlaps, d->in_misses, d->count);
+            at = put_line(out, at, cap, row);
+            const ShengAudioTrace *tr = (const ShengAudioTrace *)((const uint8_t *)d - SHENG_AUDIO_DIAG_OFFSET + SHENG_AUDIO_TRACE_OFFSET);
+            const uint32_t tn = tr->count < SHENG_AUDIO_TRACE_SLOTS ? tr->count : SHENG_AUDIO_TRACE_SLOTS;
+            char tbuf[220];
+            size_t tpos = (size_t)snprintf(tbuf, sizeof tbuf, "[audio-trace] n=%u", tr->count);
+            for (uint32_t ti = 0; ti < tn && tpos + 16 < sizeof tbuf; ++ti) {
+                const uint32_t sel = tr->entry[ti][0], info = tr->entry[ti][1];
+                if (!(info & 3u)) continue; /* log sets (1) and failures (2) */
+                const char c0 = (char)((sel >> 24) & 0x7f), c1 = (char)((sel >> 16) & 0x7f),
+                           c2 = (char)((sel >> 8) & 0x7f), c3 = (char)(sel & 0x7f);
+                tpos += (size_t)snprintf(tbuf + tpos, sizeof tbuf - tpos, " %u:%c%c%c%c/%x",
+                                         info >> 24,
+                                         c0 >= 32 ? c0 : '.', c1 >= 32 ? c1 : '.',
+                                         c2 >= 32 ? c2 : '.', c3 >= 32 ? c3 : '.', info & 0xffu);
+            }
+            at = put_line(out, at, cap, tbuf);
         }
     }
 

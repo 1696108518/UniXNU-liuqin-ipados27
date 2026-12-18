@@ -159,6 +159,44 @@ def main():
     (gen / 'core.c').unlink()
     (gen / 'core.c').write_text(core.replace(needle, replacement))
 
+    # Route all WCN6855 REO hash buckets to SW1 (reo_dst_ring[0]) so single-queue
+    # polling never delivers one TCP flow out of order across 4 REO rings.
+    hw_src = (source / 'hw.c').read_text()
+    reo_old = (
+        'static void ath11k_hw_wcn6855_reo_setup(struct ath11k_base *ab)\n'
+        '{\n'
+        '\tu32 reo_base = HAL_SEQ_WCSS_UMAC_REO_REG;\n'
+        '\tu32 val;\n'
+        '\t/* Each hash entry uses four bits to map to a particular ring. */\n'
+        '\tu32 ring_hash_map = HAL_HASH_ROUTING_RING_SW1 << 0 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW2 << 4 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW3 << 8 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW4 << 12 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 16 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW2 << 20 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW3 << 24 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW4 << 28;'
+    )
+    reo_new = (
+        'static void ath11k_hw_wcn6855_reo_setup(struct ath11k_base *ab)\n'
+        '{\n'
+        '\tu32 reo_base = HAL_SEQ_WCSS_UMAC_REO_REG;\n'
+        '\tu32 val;\n'
+        '\t/* Route all 16 REO hash buckets to SW1 (reo_dst_ring[0]) to prevent cross-ring TCP reordering. */\n'
+        '\tu32 ring_hash_map = HAL_HASH_ROUTING_RING_SW1 << 0 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 4 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 8 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 12 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 16 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 20 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 24 |\n'
+        '\t\tHAL_HASH_ROUTING_RING_SW1 << 28;'
+    )
+    if hw_src.count(reo_old) != 1:
+        raise RuntimeError(f'ath11k WCN6855 REO hash map ABI differs (count={hw_src.count(reo_old)})')
+    (gen / 'hw.c').unlink()
+    (gen / 'hw.c').write_text(hw_src.replace(reo_old, reo_new))
+
     mac = (shared / 'src/nw_mac80211.c').read_text()
     mac += r"""
 struct ieee80211_sta *ieee80211_find_sta_by_ifaddr(struct ieee80211_hw *hw, const u8 *addr, const u8 *local) {
