@@ -404,7 +404,7 @@ mbuf_t allocate_rx(size_t length) {
     if (!gRxSpare) gRxSpare = __atomic_exchange_n(&gRxSpareParked, static_cast<mbuf_t>(nullptr), __ATOMIC_ACQ_REL);
     if (!gRxSpare) {
       unsigned chunks = 1;
-      if (!mbuf_allocpacket_list(16, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare)) gRxBulkAllocations++;
+      if (!mbuf_allocpacket_list(64, MBUF_DONTWAIT, 2048, &chunks, &gRxSpare)) gRxBulkAllocations++;
     }
     if (gRxSpare) {
       mbuf_t packet = gRxSpare; gRxSpare = mbuf_nextpkt(packet);
@@ -469,7 +469,7 @@ void on_rx_packet(void *context, size_t length, nw_packet_reader reader) {
   mbuf_setnextpkt(m, nullptr);
   if (gRxTail) mbuf_setnextpkt(gRxTail, m); else gRxHead = m;
   gRxTail = m; gRxPendingPackets++; gRxPendingBytes += static_cast<uint32_t>(length);
-  if (gRxPendingPackets >= 64) flush_rx();
+  if (gRxPendingPackets >= 128) flush_rx();
 }
 int flat_read(void *context, size_t offset, void *destination, size_t length) { memcpy(destination, static_cast<uint8_t *>(context) + offset, length); return 0; }
 void on_rx(const uint8_t *eth, size_t length) { on_rx_packet(const_cast<uint8_t *>(eth), length, flat_read); }
@@ -480,15 +480,23 @@ int mbuf_read(void *context, size_t offset, void *destination, size_t length) { 
 void mbuf_release(void *context) { mbuf_freem(static_cast<mbuf_t>(context)); }
 errno_t if_output(ifnet_t, mbuf_t m) {
   size_t length = mbuf_pkthdr_len(m);
-  if (length >= 14 && length <= 2000) {
-    // The frame's kind, read in place when its first buffer holds all of it (an acknowledgement does).
-    if (mbuf_len(m) >= length) note_frame(static_cast<const uint8_t *>(mbuf_data(m)), length, true);
-    else note_packet(m, length, mbuf_read, true);
-    // A refused frame is counted (the traffic line shows the count); the first ones are also written out.
-    if (nw_wifi_tx_packet(m, length, mbuf_read, mbuf_release)) { if (gTxRefused++ < 8) log(6, "wifi-net: a frame was dropped (queue full)"); }
-    else {ifnet_stat_increment_out(gIf, 1, static_cast<uint32_t>(length), 0); sheng_wifi_wake(); return 0;}
+  if (length < 14 || length > 2000) {
+    mbuf_freem(m);
+    if (gIf) ifnet_stat_increment_out(gIf, 0, 0, 1);
+    return EINVAL;
   }
-  mbuf_freem(m);
+  // The frame's kind, read in place when its first buffer holds all of it (an acknowledgement does).
+  if (mbuf_len(m) >= length) note_frame(static_cast<const uint8_t *>(mbuf_data(m)), length, true);
+  else note_packet(m, length, mbuf_read, true);
+  // nw_wifi_tx_packet always invokes mbuf_release(m) on both success and failure.
+  const int txRes = nw_wifi_tx_packet(m, length, mbuf_read, mbuf_release);
+  if (txRes) {
+    if (gTxRefused++ < 8) log(6, "wifi-net: a frame was dropped (queue full, rc=%d)", txRes);
+    if (gIf) ifnet_stat_increment_out(gIf, 0, 0, 1);
+    return txRes == -2 ? ENOBUFS : EIO;
+  }
+  ifnet_stat_increment_out(gIf, 1, static_cast<uint32_t>(length), 0);
+  sheng_wifi_wake();
   return 0;
 }
 void if_event_stub(ifnet_t, const struct kev_msg *) {}
