@@ -115,6 +115,7 @@ bool PongAdrenoPublishClient(PongCpBackend *device)
     if (!service) return false;
     service->setProperty("LiuqinAdrenoCPReady", kOSBooleanTrue);
     service->setProperty("LiuqinChipID", device->info.chip_id, 32);
+    service->setProperty("NativeSandboxGrantProcess", "*");
     unsigned metal = 0;
     if (PE_parse_boot_argn("gpu-metal", &metal, sizeof(metal)) && metal == 1)
         publishMetalAccelerator();
