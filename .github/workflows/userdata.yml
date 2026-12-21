@@ -18,7 +18,7 @@ on:
           - macos-26
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: liuqin-userdata-${{ github.ref }}
@@ -166,87 +166,21 @@ jobs:
             sha256sum "$DIR"/parts/chunk-* | tee "$DIR/parts/meta/SHA256SUMS.txt"
           fi
 
-      # One artifact per 1.9 GiB chunk so a laptop with limited free disk can fetch,
-      # stream to the tablet and delete each chunk before downloading the next.
-      - name: Upload userdata meta
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-meta
-          path: UniXNU/out/liuqin/*/*/userdata/parts/meta/*
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 00
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-00
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-00
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 01
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-01
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-01
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 02
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-02
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-02
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 03
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-03
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-03
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 04
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-04
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-04
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 05
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-05
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-05
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 06
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-06
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-06
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 07
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-07
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-07
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload userdata chunk 08
-        uses: actions/upload-artifact@v4
-        with:
-          name: liuqin-userdata-08
-          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-08
-          if-no-files-found: warn
-          retention-days: 3
+      - name: Publish userdata chunks to release
+        working-directory: UniXNU
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          IMAGE=$(find out/liuqin -path '*/userdata/userdata-root.img' | head -1)
+          DIR=$(dirname "$IMAGE")
+          TAG="ud-${{ github.run_id }}"
+          mkdir -p "$DIR/parts/rel"
+          for f in "$DIR"/parts/chunk-*; do gzip -1 -c "$f" > "$DIR/parts/rel/$(basename "$f").gz"; done
+          cp "$DIR"/parts/meta/* "$DIR/parts/rel/"
+          ls -lh "$DIR/parts/rel"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "temporary userdata chunks" --latest=false
+          gh release upload "$TAG" "$DIR"/parts/rel/* --repo "$GITHUB_REPOSITORY" --clobber
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean Apple inputs
         if: always()
