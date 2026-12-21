@@ -255,6 +255,19 @@ jobs:
             include/crypto \
             lib
 
+      - name: Use the original CP startup path for the pinned Adreno740 API
+        run: |
+          test "$(git -C UniXNU/drivers/Adreno740 rev-parse HEAD)" = 1c9029bc3216a39d9e514ba41dee12e95e8f3598
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('device/drivers/LiuqinAdreno/PongAdrenoPlatform.cpp')
+          s = p.read_text()
+          start = s.index('    if (!cp_status) {\n        unsigned io_coh')
+          end = s.index('\n}', start)
+          assert 'native_adreno_owned_coherent' in s[start:end]
+          p.write_text(s[:start] + '    if (!cp_status) native_liuqin_gpu_stats[0] = 9;' + s[end:])
+          PY
+
       - name: Build arm64e iPadOS 27 kernel & MH_FILESET prelink
         id: kernel
         working-directory: UniXNU
