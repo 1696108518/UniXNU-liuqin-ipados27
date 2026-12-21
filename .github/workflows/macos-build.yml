@@ -25,7 +25,7 @@ on:
           - macos-26
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: liuqin-macos-${{ github.ref }}
@@ -179,9 +179,6 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: UniXNU/build/liuqin-data.dbr
-          # Keyed by the seed's size: this fork targets the 12 GB + 1 TB unit,
-          # whose 940.021 GiB userdata holds a 900 GiB Data container. Keep the key
-          # tied to 900 GiB so a smaller-SKU cache entry is never reused.
           key: liuqin-data-seed-v2-900g-24A446
 
       - name: Prepare Data seed (--skip-setup)
@@ -304,7 +301,7 @@ jobs:
         if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
         working-directory: UniXNU
         env:
-          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          UNIXNU_UNIQUE_CHIP_ID: ""
         run: |
           EXTRA_ARGS=()
           CACHE_DIR="build/liuqin-runtime-cache"
@@ -364,39 +361,42 @@ jobs:
           ls -lh out/liuqin/*/*/boot/boot.img
           shasum -a 256 out/liuqin/*/*/boot/boot.img
 
-      - name: Publish boot image & kernel to release
-        if: steps.bootimg.outcome == 'success'
-        working-directory: UniXNU
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="boot-${{ github.run_id }}"
-          BOOT=$(find out/liuqin -path '*/boot/boot.img' | head -1)
-          KERNEL=$(find out/liuqin -path '*/kernel/kernel.macho' | head -1)
-          test -n "$BOOT" && test -f "$KERNEL"
-          rm -rf /tmp/liuqin-release && mkdir -p /tmp/liuqin-release
-          cp "$BOOT" /tmp/liuqin-release/boot.img
-          cp "$KERNEL" /tmp/liuqin-release/kernel.macho
-          [ -f build/liuqin-data.dbr ] && cp build/liuqin-data.dbr /tmp/liuqin-release/liuqin-data.dbr || true
-          [ -f build/liuqin-data.dbr.json ] && cp build/liuqin-data.dbr.json /tmp/liuqin-release/ || true
-          for f in $(find out/liuqin -name payload.json -o -name kernel.json); do cp "$f" /tmp/liuqin-release/; done
-          (cd /tmp/liuqin-release && (shasum -a 256 * 2>/dev/null || sha256sum * 2>/dev/null) > SHA256SUMS.txt)
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "temporary boot artifacts" --latest=false
-          gh release upload "$TAG" /tmp/liuqin-release/* --repo "$GITHUB_REPOSITORY" --clobber
-          echo "RELEASE_TAG=$TAG" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p ../images
+          cp out/liuqin/*/*/boot/boot.img ../images/boot.img
+          cp out/liuqin/*/*/payload/payload.json ../images/payload.json
+          ./unixnu build payload -D ../device --uefi ../uefi-sheng \
+            --unique-chip-id 0x84750A0B0C0D0001 --kernel-arg data-reset=1 \
+            --data-ramdisk build/liuqin-data.dbr
+          ./unixnu bootimg -D ../device --uefi ../uefi-sheng \
+            --dtb ../device/build/liuqin/liuqin.dtb
+          cp out/liuqin/*/*/boot/boot.img ../images/first-boot-only.img
+          cp out/liuqin/*/*/payload/payload.json ../images/first-boot-only.json
+          cd ../images
+          python3 - <<'PY'
+          import json, pathlib
+          def check(name, reset):
+              p = json.loads(pathlib.Path(name+'.json').read_text())
+              args = p['kernel_args'].split()
+              assert ('data-reset=1' in args) == reset
+              assert 'touch-fw=0' in args and 'data-persist=2' in args
+              assert p['data_ramdisk_sha256']
+              return p['data_ramdisk_sha256'], p['kernel_sha256']
+          assert check('payload', False) == check('first-boot-only', True)
+          for name in ('boot.img', 'first-boot-only.img'):
+              path = pathlib.Path(name)
+              assert 0 < path.stat().st_size <= 201326592
+              assert path.open('rb').read(8) == b'ANDROID!'
+          PY
+          shasum -a 256 *.img *.json | tee SHA256SUMS.txt
 
       - name: Upload boot.img & kernel diagnostics
         if: always() && steps.bootimg.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: liuqin-ipados27-bootimg
-          path: |
-            UniXNU/out/liuqin/*/*/boot/boot.img
-            UniXNU/out/liuqin/*/*/payload/payload.json
-            UniXNU/out/liuqin/*/*/kernel/kernel.json
-            UniXNU/build/liuqin-data.dbr.json
+          path: images/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
       - name: Print failure logs inline
         if: failure()
@@ -419,7 +419,7 @@ jobs:
             UniXNU/out/liuqin/*/*/logs/*.log
             UniXNU/out/liuqin/*/*/kernel/*.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 1
 
       - name: Clean Apple inputs
         if: always()
