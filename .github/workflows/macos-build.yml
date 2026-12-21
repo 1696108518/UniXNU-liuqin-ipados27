@@ -25,7 +25,7 @@ on:
           - macos-26
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: liuqin-macos-${{ github.ref }}
@@ -363,6 +363,27 @@ jobs:
             --dtb ../device/build/liuqin/liuqin.dtb
           ls -lh out/liuqin/*/*/boot/boot.img
           shasum -a 256 out/liuqin/*/*/boot/boot.img
+
+      - name: Publish boot image & kernel to release
+        if: steps.bootimg.outcome == 'success'
+        working-directory: UniXNU
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="boot-${{ github.run_id }}"
+          BOOT=$(find out/liuqin -path '*/boot/boot.img' | head -1)
+          KERNEL=$(find out/liuqin -path '*/kernel/kernel.macho' | head -1)
+          test -n "$BOOT" && test -f "$KERNEL"
+          rm -rf /tmp/liuqin-release && mkdir -p /tmp/liuqin-release
+          cp "$BOOT" /tmp/liuqin-release/boot.img
+          cp "$KERNEL" /tmp/liuqin-release/kernel.macho
+          [ -f build/liuqin-data.dbr ] && cp build/liuqin-data.dbr /tmp/liuqin-release/liuqin-data.dbr || true
+          [ -f build/liuqin-data.dbr.json ] && cp build/liuqin-data.dbr.json /tmp/liuqin-release/ || true
+          for f in $(find out/liuqin -name payload.json -o -name kernel.json); do cp "$f" /tmp/liuqin-release/; done
+          (cd /tmp/liuqin-release && (shasum -a 256 * 2>/dev/null || sha256sum * 2>/dev/null) > SHA256SUMS.txt)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "temporary boot artifacts" --latest=false
+          gh release upload "$TAG" /tmp/liuqin-release/* --repo "$GITHUB_REPOSITORY" --clobber
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload boot.img & kernel diagnostics
         if: always() && steps.bootimg.outcome == 'success'
