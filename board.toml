@@ -5,23 +5,21 @@ name = "liuqin"
 soc = "SM8475"
 soc_source = "sm8475"
 os_profile = "ipados-27.0.1-24A446"
-description = "Xiaomi Pad 6 Pro (liuqin, SM8475, 8GB/256GB)"
+description = "Xiaomi Pad 6 Pro (liuqin, SM8475, 12GB/1TB)"
 # Maps device package/ to tree/kits/sheng as required by build-sheng-source-storage.py.
 kit = "sheng"
 
 [userdata]
-# Measured on this 8 GB + 256 GB Xiaomi Pad 6 Pro (liuqin) on 2026-12-14, read-only over adb
-# (no partition was written):
+# Measured on this 12 GB + 1 TB Xiaomi Pad 6 Pro (liuqin, serial 87d1de07) on 2026-12-21,
+# read-only over adb while booted in HyperOS (no partition was written):
 #   logical-block-size = 4096
-#   blockdev --getsize64 /dev/block/sda35 = 241,556,238,336 bytes
-#     = 0x383DDFB 4 KiB sectors = 224.967 GiB
-#   /sys/block/sda/sda35/start = 22,065,152 (512-byte sectors) = 0x2A1600 in 4 KiB sectors,
-#     the same first_lba the 512 GB unit has, so only the end differs.
-#   last_lba = 0x2A1600 + 0x383DDFB - 1 = 0x3ADF3FA (61,731,834)
-# /data reports 58,973,179 f2fs blocks; the 512-block difference is f2fs's own
-# metadata, not a smaller partition, so the GPT end above is the value to use.
+#   blockdev --getsize64 /dev/block/sda35 = 1,009,340,354,560 bytes
+#     = 0xEB015F9 4 KiB sectors = 940.021 GiB
+#   /sys/block/sda/sda35/start = 22,065,152 (512-byte sectors) = 0x2A1600 in 4 KiB sectors
+#   last_lba = 0x2A1600 + 0xEB015F9 - 1 = 0xEDA2BF8 (249,179,128)
+# fastboot getvar partition-size:userdata = 0xEB015F9000, matching the GPT end above.
 first_lba = 2758144
-last_lba = 61731834
+last_lba = 249179128
 lba_bytes = 4096
 
 [components]
@@ -253,7 +251,7 @@ kernel_args = [
 tool = "scripts/build-boot-runtime.py"
 target = "ios27"
 build = "24A446"
-data_gib = 200
+data_gib = 900
 skip_setup = true
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
 wallpapers = ["ipados27", "ipados27-floating"]
@@ -270,13 +268,14 @@ CI_ENABLE_METAL_GPU = "0"
 [payload.adt]
 # Matches Apple iPad17,3 (0x8142) from profiles/os/ipados-27.0.1-24A446/profile.toml.
 chip_id = "8142"
-# 4.0 GiB managed span at 0x868000000..0x980000000 + ~1.62 GiB outside high-DRAM adoption
-# (0x800000000..0x830000000 + 0x840000000..0x867E00000) via darwinboot-memory-outside.
-# This is the 8 GB unit: its high DRAM bank ends at 0x980000000, not the 12 GB unit's
-# 0xA80000000. Keep owned_memory_size in step with the high DRAM split in
+# 6.0 GiB managed span at 0x8E8000000..0xA80000000 + ~3.6 GiB outside high-DRAM adoption
+# (0x800000000..0x830000000 + 0x840000000..0x8E7E00000) via darwinboot-memory-outside
+# (~9.37 GiB total usable RAM on the 12 GB unit).
+# This is the 12 GB unit: its high DRAM bank ends at 0xA80000000. Keep owned_memory_size
+# in step with the high DRAM split in
 # firmware/Platforms/Xiaomi/liuqinPkg/Library/MemoryMapLib/MemoryMapLib.c.
 # Keep low 32-bit DDR (0x80000000..0x100000000) out of the outside table so the span stays <= 4 GiB.
-owned_memory_size = "0x100000000"
+owned_memory_size = "0x180000000"
 owned_memory_excluded_ranges = 64
 owned_memory_outside_ranges = 64
 owned_memory_outside_reserved = ["0x80000000:0x80000000"]

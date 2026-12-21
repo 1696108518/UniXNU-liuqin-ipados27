@@ -155,34 +155,96 @@ jobs:
           test -n "$IMAGE" || { echo "::error::no userdata-root.img"; exit 1; }
           rm -rf out/ipsw
           DIR=$(dirname "$IMAGE")
-          mkdir -p "$DIR/parts/aa" "$DIR/parts/ab"
+          rm -rf "$DIR/parts"
+          mkdir -p "$DIR/parts/meta"
           split -b 1900m -d -a 2 "$IMAGE" "$DIR/parts/chunk-"
-          i=0
-          for part in "$DIR"/parts/chunk-*; do
-            if [ $i -lt 4 ]; then mv "$part" "$DIR/parts/aa/"; else mv "$part" "$DIR/parts/ab/"; fi
-            i=$((i + 1))
-          done
-          cp "$DIR/userdata-root.json" "$DIR/parts/aa/" 2>/dev/null || true
-          ls -lh "$DIR/parts/aa" "$DIR/parts/ab"
+          cp "$DIR/userdata-root.json" "$DIR/parts/meta/" 2>/dev/null || true
+          ls -lh "$DIR"/parts/chunk-*
           if command -v shasum >/dev/null 2>&1; then
-            shasum -a 256 "$DIR"/parts/aa/* "$DIR"/parts/ab/* | tee "$DIR/parts/aa/SHA256SUMS.txt"
+            shasum -a 256 "$DIR"/parts/chunk-* | tee "$DIR/parts/meta/SHA256SUMS.txt"
           else
-            sha256sum "$DIR"/parts/aa/* "$DIR"/parts/ab/* | tee "$DIR/parts/aa/SHA256SUMS.txt"
+            sha256sum "$DIR"/parts/chunk-* | tee "$DIR/parts/meta/SHA256SUMS.txt"
           fi
 
-      - name: Upload userdata chunks A
+      # One artifact per 1.9 GiB chunk so a laptop with limited free disk can fetch,
+      # stream to the tablet and delete each chunk before downloading the next.
+      - name: Upload userdata meta
         uses: actions/upload-artifact@v4
         with:
-          name: liuqin-userdata-aa
-          path: UniXNU/out/liuqin/*/*/userdata/parts/aa/*
+          name: liuqin-userdata-meta
+          path: UniXNU/out/liuqin/*/*/userdata/parts/meta/*
           if-no-files-found: error
           retention-days: 3
 
-      - name: Upload userdata chunks B
+      - name: Upload userdata chunk 00
         uses: actions/upload-artifact@v4
         with:
-          name: liuqin-userdata-ab
-          path: UniXNU/out/liuqin/*/*/userdata/parts/ab/*
+          name: liuqin-userdata-00
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-00
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 01
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-01
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-01
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 02
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-02
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-02
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 03
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-03
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-03
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 04
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-04
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-04
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 05
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-05
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-05
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 06
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-06
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-06
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 07
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-07
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-07
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload userdata chunk 08
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-userdata-08
+          path: UniXNU/out/liuqin/*/*/userdata/parts/chunk-08
           if-no-files-found: warn
           retention-days: 3
 
